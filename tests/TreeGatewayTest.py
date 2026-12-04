@@ -386,6 +386,8 @@ class TreeGatewayTest(TreeGatewayBaseTest):
 
         info = task_self()._info.copy()
         info['debug'] = False
+        # replies are only sent on close: a grooming timer may split them
+        info['grooming_delay'] = 60
 
         ctl_data = {
             'cmd': command,
@@ -508,7 +510,8 @@ class TreeGatewayTest(TreeGatewayBaseTest):
     def test_channel_ctl_shell_mwrloc1(self):
         """test gateway channel write multi (remote=False)"""
         self._check_channel_ctl_shell("cat", "n[10-49]", True, False,
-                                      StdOutMessage, b"ok", write_buf=b"ok\n")
+                                      StdOutMessage, b"ok", write_buf=b"ok\n",
+                                      replycnt=40)
 
 
 class TreeMessageTest(unittest.TestCase):
