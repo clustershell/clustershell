@@ -1,1 +1,1 @@
-{"regressions": []}
+{"regressions": [["bench_engine.Engine.time_spawn", "graphs/branch-master/cpu-github-hosted/machine-github-actions/os-ubuntu-24.04/python-3.12/ram-16GB/bench_engine.Engine.time_spawn.json", {}, null, 2.303256236999914, 1.6892555645000016, [[null, 1164, 1.6892555645000016, 2.303256236999914]]]]}
