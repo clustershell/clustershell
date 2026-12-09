@@ -1,0 +1,24 @@
+name: Reviewed-by
+
+# pull_request only reports a skipped (passing) check so that PRs can be queued
+on: [pull_request, merge_group]
+
+permissions:
+  contents: read
+
+jobs:
+  reviewed-by:
+    name: Reviewed-by
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    steps:
+    - env:
+        GH_TOKEN: ${{ github.token }}
+        RANGE: ${{ github.event.merge_group.base_sha }}...${{ github.event.merge_group.head_sha }}
+      run: |
+        missing=$(gh api "repos/$GITHUB_REPOSITORY/compare/$RANGE" \
+          --jq '.commits[] | select(.commit.message | contains("\nReviewed-by: ") | not) | .sha[0:7]')
+        if [ -n "$missing" ]; then
+          echo "::error::No Reviewed-by trailer on:" $missing
+          exit 1
+        fi
