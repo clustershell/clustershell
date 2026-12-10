@@ -895,6 +895,81 @@ class CLIClushTest_A(unittest.TestCase):
         finally:
             delattr(ClusterShell.CLI.Clush, '_f_user_interaction')
 
+    def test_062_outdir_errdir_display(self):
+        """test clush --outdir and --errdir with display options"""
+        cmd = ["echo", "out-%h;", "echo", "err-%h", ">&2"]
+        for opts in ([], ["-b"], ["-L"], ["--diff"], ["--progress"]):
+            odir = make_temp_dir()
+            edir = make_temp_dir()
+            self._clush_t(["-R", "exec", "-w", "n[1-2]", "--outdir", odir.name,
+                           "--errdir", edir.name] + opts + cmd, None, None)
+            for node in ("n1", "n2"):
+                with open(os.path.join(odir.name, node)) as f:
+                    self.assertEqual(f.read(), "out-%s\n" % node, opts)
+                with open(os.path.join(edir.name, node)) as f:
+                    self.assertEqual(f.read(), "err-%s\n" % node, opts)
+            odir.cleanup()
+            edir.cleanup()
+
+    def test_063_outdir_bytes(self):
+        """test clush --outdir (output saved as is)"""
+        odir = make_temp_dir()
+        self._clush_t(["-R", "exec", "-w", "n1", "--outdir", odir.name,
+                       "cat"], b"a\xffb\n", None)
+        with open(os.path.join(odir.name, "n1"), "rb") as f:
+            self.assertEqual(f.read(), b"a\xffb\n")
+        odir.cleanup()
+
+    def test_064_outdir_errdir_no_output(self):
+        """test clush --outdir and --errdir (command without output)"""
+        tdir = make_temp_dir()
+        odir = os.path.join(tdir.name, "out")
+        edir = os.path.join(tdir.name, "err")
+        self._clush_t(["-R", "exec", "-w", "n[1-2]", "--outdir", odir,
+                       "--errdir", edir, "true"], None, b"")
+        for dirname in (odir, edir):
+            for node in ("n1", "n2"):
+                self.assertEqual(os.path.getsize(os.path.join(dirname, node)), 0)
+        tdir.cleanup()
+
+    def test_065_outdir_errdir_open_files(self):
+        """test clush --outdir and --errdir (more nodes than open files)"""
+        odir = make_temp_dir()
+        edir = make_temp_dir()
+        limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+        try:
+            self._clush_t(["-R", "exec", "-O", "fd_max=128", "-f", "8", "-w",
+                           "n[1-200]", "--outdir", odir.name, "--errdir",
+                           edir.name, "echo", "ok"], None, None)
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, limits)
+        self.assertEqual(len(os.listdir(odir.name)), 200)
+        self.assertEqual(len(os.listdir(edir.name)), 200)
+        odir.cleanup()
+        edir.cleanup()
+
+    def test_066_outdir_errdir_errors(self):
+        """test clush --outdir and --errdir (option errors)"""
+        for opt in ("--outdir", "--errdir"):
+            self._clush_t(["-w", HOSTNAME, opt, "/nonexistent", "--copy",
+                           "/etc/hosts"], None, b"", 2,
+                          b"cannot be used with --[r]copy\n")
+            self._clush_t(["-w", "n1,dir/n2", opt, "/nonexistent", "true"],
+                          None, b"", 2,
+                          b"cannot be used with node names containing '/'\n")
+            self.assertFalse(os.path.exists("/nonexistent"))
+
+    def test_067_outdir_timeout(self):
+        """test clush --outdir (command timeout)"""
+        odir = make_temp_dir()
+        self._clush_t(["-R", "exec", "-w", "n1", "-u", "0.5", "--outdir",
+                       odir.name, "echo out; echo err >&2; sleep 2"], None,
+                      b"n1: out\n", 0, b"clush: n1: command timeout\n")
+        self.assertEqual(os.listdir(odir.name), ["n1"])
+        with open(os.path.join(odir.name, "n1")) as f:
+            self.assertEqual(f.read(), "out\n")
+        odir.cleanup()
+
 
 class CLIClushTest_B_StdinFailure(unittest.TestCase):
     """Unit test class for testing CLI/Clush.py and stdin failure"""
@@ -1027,6 +1102,7 @@ class CLIClushTest_E_Topology(unittest.TestCase):
 
     def tearDown(self):
         self.topofile = None
+        task_cleanup()
 
     def _clush_t(self, args, stdin, expected_stdout, expected_rc=0,
                  expected_stderr=None):
@@ -1039,6 +1115,24 @@ class CLIClushTest_E_Topology(unittest.TestCase):
         # GH#560: to detect set!=NodeSet for gwtargets
         self._clush_t(["--topology", self.topofile.name,
                        "-w", "remote-node", "-b", "-v", "sleep 1; echo ok"], None, b"", 0, b"")
+
+    @unittest.skipIf(HOSTNAME == 'localhost', "does not work with hostname set to 'localhost'")
+    def test_304_topology_outdir_reroute(self):
+        """test clush --topology --outdir (gateway failure)"""
+        topofile = make_temp_file(dedent("""
+                   [routes]
+                   %s: 127.0.0.6,192.0.2.0
+                   127.0.0.6,192.0.2.0: 127.0.0.[2-3]""" % HOSTNAME).encode())
+        odir = make_temp_dir()
+        rxs = b".*clush: rerouting commands for \\S+ due to the failure of " \
+              b"gateway 192\\.0\\.2\\.0\n"
+        self._clush_t(["--topology", topofile.name, "-t", "2", "-w",
+                       "127.0.0.[2-3]", "--outdir", odir.name, "echo ok"],
+                      None, None, 0, re.compile(rxs, re.DOTALL))
+        for node in ("127.0.0.2", "127.0.0.3"):
+            with open(os.path.join(odir.name, node)) as f:
+                self.assertEqual(f.read(), "ok\n")
+        odir.cleanup()
 
     @unittest.skipIf(HOSTNAME == 'localhost', "does not work with hostname set to 'localhost'")
     def test_303_topology_debug(self):

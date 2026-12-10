@@ -172,37 +172,59 @@ class DirectOutputHandler(OutputHandler):
                                      (self._prog, nodeset))
         self.update_prompt(worker)
 
-class DirectOutputDirHandler(DirectOutputHandler):
-    """Direct output files event handler class. pssh style"""
-    def __init__(self, display, ns, prog=None):
-        DirectOutputHandler.__init__(self, display, prog)
-        self._ns = ns
-        self._outfiles = {}
-        self._errfiles = {}
+class OutputDirHandler(EventHandler):
+    """Save node outputs to files, then pass events to the display handler.
+    pssh style"""
+
+    def __init__(self, handler, display):
+        EventHandler.__init__(self)
+        self._handler = handler
+        self._dirs = {}
+        self._files = {}
+
         if display.outdir:
-            for n in self._ns:
-               self._outfiles[n] = open(join(display.outdir, n), mode="w")
+            self._dirs["stdout"] = display.outdir
         if display.errdir:
-            for n in self._ns:
-               self._errfiles[n] = open(join(display.errdir, n), mode="w")
+            self._dirs["stderr"] = display.errdir
+        for path in self._dirs.values():
+            if not exists(path):
+                os.makedirs(path)
+
+    def _file(self, sname, node):
+        """Return the output file of node, opened on first use."""
+        key = (sname, node)
+        if key not in self._files:
+            self._files[key] = open(join(self._dirs[sname], node), "wb")
+        return self._files[key]
+
+    def ev_start(self, worker):
+        self._handler.ev_start(worker)
+
+    def ev_pickup(self, worker, node):
+        self._handler.ev_pickup(worker, node)
 
     def ev_read(self, worker, node, sname, msg):
-        DirectOutputHandler.ev_read(self, worker, node, sname, msg)
-        if sname == worker.SNAME_STDOUT:
-            if self._display.outdir:
-                self._outfiles[node].write("{}\n".format(msg.decode()))
-        elif sname == worker.SNAME_STDERR:
-            if self._display.errdir:
-                self._errfiles[node].write("{}\n".format(msg.decode()))
+        if sname in self._dirs:
+            self._file(sname, node).write(msg + b"\n")
+        self._handler.ev_read(worker, node, sname, msg)
+
+    def ev_written(self, worker, node, sname, size):
+        self._handler.ev_written(worker, node, sname, size)
+
+    def ev_hup(self, worker, node, rc):
+        for sname in self._dirs:
+            self._file(sname, node).close()
+            del self._files[(sname, node)]
+        self._handler.ev_hup(worker, node, rc)
 
     def ev_close(self, worker, timedout):
-        DirectOutputHandler.ev_close(self, worker, timedout)
-        if self._display.outdir:
-            for v in self._outfiles.values():
-                v.close()
-        if self._display.errdir:
-            for v in self._errfiles.values():
-                v.close()
+        for nodefile in self._files.values():
+            nodefile.close()
+        self._files.clear()
+        self._handler.ev_close(worker, timedout)
+
+    def _ev_routing(self, worker, arg):
+        self._handler._ev_routing(worker, arg)
 
 class DirectProgressOutputHandler(DirectOutputHandler):
     """Direct output event handler class with progress support."""
@@ -723,15 +745,12 @@ def run_command(task, cmd, ns, timeout, display, remote, trytree):
     elif display.progress and display.verbosity > VERB_QUIET:
         handler = DirectProgressOutputHandler(display)
         handler.runtimer_init(task, len(ns))
-    elif (display.outdir or display.errdir) and ns is not None:
-        if display.outdir and not exists(display.outdir):
-            os.makedirs(display.outdir)
-        if display.errdir and not exists(display.errdir):
-            os.makedirs(display.errdir)
-        handler = DirectOutputDirHandler(display, ns)
     else:
         # this is the simpler but faster output handler
         handler = DirectOutputHandler(display)
+
+    if (display.outdir or display.errdir) and ns is not None:
+        handler = OutputDirHandler(handler, display)
 
     stdin = task.default("USER_stdin_worker")      # stdin forwarding?
     prompt_passwd = task.default("USER_password_prompt")  # from --mode
@@ -1142,6 +1161,12 @@ def main():
 
     if (options.copy or options.rcopy) and not args:
         parser.error("--[r]copy option requires at least one argument")
+    if display.outdir or display.errdir:
+        if options.copy or options.rcopy:
+            parser.error("--outdir and --errdir cannot be used with --[r]copy")
+        if any(os.sep in node for node in nodeset_base):
+            parser.error("--outdir and --errdir cannot be used with node "
+                         "names containing '%s'" % os.sep)
     dest_paths = []
     if options.copy:
         if options.dest_path:
