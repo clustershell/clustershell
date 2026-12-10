@@ -47,8 +47,10 @@ COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 ))
 COMP_LINE="${COMP_WORDS[*]}"
 COMP_POINT=${#COMP_LINE}
 COMPREPLY=()
+# bash passes the command name, the current word and the previous word;
 # compopt warns when run outside readline; that diagnostic is harmless here.
-"$FUNC" 2>/dev/null || true
+"$FUNC" "${COMP_WORDS[0]}" "${COMP_WORDS[COMP_CWORD]}" \
+    "${COMP_WORDS[COMP_CWORD-1]}" 2>/dev/null || true
 ((${#COMPREPLY[@]})) && printf '%s\n' "${COMPREPLY[@]}" || true
 '''
 
@@ -60,6 +62,12 @@ case "$1" in
     if [ $# -gt 1 ]; then printf '%s\n' stubnode1 stubnode2; fi
     ;;
 esac
+'''
+
+# Stub command printing a help text with options of its own.
+_HELP_STUB = r'''#!/bin/bash
+echo "  --cs-test-opt         only this command has it"
+echo "  --first-name, --second-name"
 '''
 
 
@@ -83,15 +91,43 @@ class CLICompletionTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr.decode())
         return proc.stdout.decode().split("\n")[:-1]  # drop trailing empty element
 
-    def _stub_cluset(self):
-        """Install the cluset stub in a temp dir; return it for pathdir."""
+    def _stub(self, name, content):
+        """Install a stub command in a temp dir; return it for pathdir."""
         tmpdir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmpdir)
-        stub = os.path.join(tmpdir, "cluset")
+        stub = os.path.join(tmpdir, name)
         with open(stub, "w") as f:
-            f.write(_CLUSET_STUB)
+            f.write(content)
         os.chmod(stub, 0o755)
         return tmpdir
+
+    def _stub_cluset(self):
+        """Install the cluset stub in a temp dir; return it for pathdir."""
+        return self._stub("cluset", _CLUSET_STUB)
+
+    def test_options_of_completed_command(self):
+        """clush, cluset: options come from the completed command's help"""
+        # a script completes the command it is installed as (copy or link)
+        tmpdir = self._stub("cs-test-cmd-8f3a1", _HELP_STUB)
+        for script in _SCRIPTS:
+            reply = self._complete(script, "_" + script, "cs-test-cmd-8f3a1",
+                                   "--cs", pathdir=tmpdir)
+            self.assertEqual(reply, ["--cs-test-opt "], script)
+
+    def test_options_fallback_when_not_a_command(self):
+        """clush, cluset: use own help when the completed word is no command"""
+        # e.g. an alias, which cannot be run from the completion function
+        reply = self._complete("clush", "_clush", "cs-test-nocmd-8f3a1", "--di")
+        self.assertIn("--diff ", reply)
+        reply = self._complete("cluset", "_cluset", "cs-test-nocmd-8f3a1",
+                               "--fo")
+        self.assertIn("--fold ", reply)
+
+    def test_cluset_option_listed_with_comma(self):
+        """cluset: an option followed by a comma in the help completes"""
+        reply = self._complete("cluset", "_cluset", "cluset", "--first",
+                               pathdir=self._stub("cluset", _HELP_STUB))
+        self.assertEqual(reply, ["--first-name "])
 
     def test_clush_dash_lists_options(self):
         """clush: bare '-' completes to the option list"""
