@@ -475,6 +475,17 @@ For example, to save all logs from *journalctl(1)* in a local directory
 
     $ clush -w node[40-42] --outdir=/tmp/run1/stdout/ journalctl >/dev/null
 
+Display options (like ``-b``, ``-L`` or ``--diff``) only change what is
+printed: the files always hold the output of each node as received. The file
+of a node is created when its first line is received or when its command
+ends, so that a command without output leaves an empty file. These options
+cannot be used in copy mode, or with node names containing ``/``.
+
+.. warning:: A file tells what a node printed, not whether its command
+   succeeded or completed. After a command timeout or an interruption, a file
+   may be incomplete, missing, or left over from a previous run using the
+   same directory.
+
 Standard input bindings
 """""""""""""""""""""""
 
