@@ -6,6 +6,7 @@ _cluset()
 	# shellcheck disable=SC2034 # set/used by _init_completion
 	local cur prev words cword split
 	local word options="" skip=argv0 groupsource="" cleangroup=""
+	local helpcmd=cluset
 
 	_init_completion -s -n : || return
 
@@ -70,7 +71,8 @@ _cluset()
 		return;;
 	esac
 	# get all options from help text... not 100% accurate but good enough.
-	[ -n "$options" ] || options="$(cluset --help | grep -oP -- '(?<=[ \t])(-[a-z]|--[^= \t]*)')"
+	type -P -- "$1" >/dev/null && helpcmd="$1"
+	[ -n "$options" ] || options="$("$helpcmd" --help | grep -oP -- '(?<=[ \t])(-[a-z]|--[^= \t,]*)')"
 
 	# append space for everything that doesn't end in `:` (likely a groupsource)
 	mapfile -t COMPREPLY < <(compgen -W "$options" -- "$cur" | sed -e 's/[^:]$/& /')
