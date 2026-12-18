@@ -8,10 +8,10 @@
 [xcat]
 
 # list the nodes in the specified node group
-map: lsdef -s -t node "$GROUP" | cut -d' ' -f1
+map: out=$(lsdef -s -t node "$GROUP") && printf '%s\n' "$out" | cut -d' ' -f1
 
 # list all the nodes defined in the xCAT tables
-all: lsdef -s -t node | cut -d' ' -f1
+all: out=$(lsdef -s -t node) && printf '%s\n' "$out" | cut -d' ' -f1
 
 # list all groups
-list: lsdef -t group | cut -d' ' -f1
+list: out=$(lsdef -t group) && printf '%s\n' "$out" | cut -d' ' -f1
